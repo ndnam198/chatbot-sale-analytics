@@ -1,17 +1,17 @@
-# Sơ đồ kiến trúc tổng thể — v2 (OSS trên nền Azure)
+# Sơ đồ kiến trúc tổng thể v2 (OSS trên nền Azure)
 
 > Thuộc [§2.2 Sơ đồ](../system-design.md#22-sơ-đồ) trong [`system-design.md`](../system-design.md). Lý do từng lựa chọn Azure/OSS: [§2.6](../system-design.md#26-azure-hay-mã-nguồn-mở-rà-soát-chi-phí-v2). Bản trước để so sánh: [architecture-overview.md](architecture-overview.md) (v1).
 >
-> **v2 là kiến trúc hiện hành.** Azure vẫn là nền: mạng (VNet, Private Link), identity (Entra ID, Managed Identity), compute (Container Apps) và phần cứng. Thành phần OSS (tô xanh) đều chạy trên Azure — hoặc là dịch vụ Azure managed chạy engine OSS (PostgreSQL Flexible Server), hoặc là thư viện/container chạy trong Container Apps.
+> v2 là kiến trúc hiện hành. Mạng (VNet, Private Link), identity (Entra ID, Managed Identity), compute (Container Apps) và phần cứng vẫn là Azure. Các thành phần OSS (tô xanh) đều chạy trên Azure, ở một trong hai dạng: dịch vụ Azure managed chạy engine OSS (PostgreSQL Flexible Server), hoặc thư viện/container chạy trong Container Apps.
 >
 > Thay đổi so với v1:
-> - Azure SQL Database → **Azure Database for PostgreSQL Flexible Server** (engine OSS, Azure vận hành).
-> - Service Bus Premium → **hàng đợi job là bảng trong chính PostgreSQL** (`FOR UPDATE SKIP LOCKED`, transactional outbox).
-> - Microsoft Purview → **nhãn phân loại khai báo trong semantic YAML (git)**; Purview chỉ là nguồn import tùy chọn nếu khách hàng đã có.
-> - Sensitivity Guard ghi rõ dùng **Microsoft Presidio (OSS)** — v1 đã dùng, nay hiển thị trên sơ đồ.
-> - Không vẽ (không phải runtime): kiểm thử tải **k6** chạy dưới dạng Container Apps Job trong VNet; IaC **OpenTofu/Terraform**.
+> - Azure SQL Database → Azure Database for PostgreSQL Flexible Server (engine OSS, Azure vận hành).
+> - Service Bus Premium → hàng đợi job là bảng trong chính PostgreSQL (`FOR UPDATE SKIP LOCKED`, transactional outbox).
+> - Microsoft Purview → nhãn phân loại khai báo trong semantic YAML (git); Purview chỉ là nguồn import tùy chọn nếu khách hàng đã có.
+> - Sensitivity Guard ghi rõ dùng Microsoft Presidio (OSS). v1 đã dùng Presidio nhưng chưa vẽ lên sơ đồ.
+> - Không vẽ vì không chạy lúc runtime: kiểm thử tải k6 (chạy dưới dạng Container Apps Job trong VNet) và IaC OpenTofu/Terraform.
 >
-> 🖼 Bản vẽ: **[architecture-overview-v2.html](architecture-overview-v2.html)** (mở bằng trình duyệt). Khối Mermaid dưới đây vẫn là nguồn nội dung; khi sửa thì sửa cả hai.
+> Bản vẽ tay: [architecture-overview-v2.html](architecture-overview-v2.html) (mở bằng trình duyệt). Khối Mermaid dưới đây là nguồn nội dung; sửa sơ đồ thì sửa cả hai file.
 
 ```mermaid
 flowchart LR
@@ -68,4 +68,4 @@ flowchart LR
   class GUARD,PG,GIT oss
 ```
 
-**Chú thích:** nút tô xanh = thành phần mã nguồn mở (engine OSS do Azure vận hành, hoặc thư viện/container OSS chạy trên Container Apps). Các nút còn lại là dịch vụ Azure được giữ lại vì OSS không rẻ hơn đáng kể hoặc làm tăng rủi ro vận hành/bảo mật — xem §2.6.
+**Chú thích:** nút tô xanh = thành phần mã nguồn mở (engine OSS do Azure vận hành, hoặc thư viện/container OSS chạy trên Container Apps). Các nút còn lại là dịch vụ Azure được giữ lại vì OSS không rẻ hơn đáng kể hoặc làm tăng rủi ro vận hành/bảo mật (xem §2.6).

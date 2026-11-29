@@ -1,12 +1,12 @@
-# Sơ đồ kiến trúc tổng thể — v1 (toàn dịch vụ Azure)
+# Sơ đồ kiến trúc tổng thể v1 (toàn dịch vụ Azure)
 
-> ⚠️ **Đã được thay bằng [v2](architecture-overview-v2.md)** (PostgreSQL thay Azure SQL, hàng đợi trong PostgreSQL thay Service Bus, nhãn trong semantic YAML thay Purview — xem [§2.6](../system-design.md#26-azure-hay-mã-nguồn-mở-rà-soát-chi-phí-v2)). Giữ bản này để so sánh.
+> ⚠️ Bản này đã được thay bằng [v2](architecture-overview-v2.md): PostgreSQL thay Azure SQL, hàng đợi trong PostgreSQL thay Service Bus, nhãn trong semantic YAML thay Purview (xem [§2.6](../system-design.md#26-azure-hay-mã-nguồn-mở-rà-soát-chi-phí-v2)). v1 được giữ lại để so sánh.
 
 > Thuộc [§2.2 Sơ đồ](../system-design.md#22-sơ-đồ) trong [`system-design.md`](../system-design.md). Giải thích dịch vụ: [§2.3](../system-design.md#23-dịch-vụ-được-chọn-và-lý-do).
 >
 > Dòng in nghiêng dưới mỗi thành phần Azure là khái niệm chung của ngành phần mềm, không gắn với tên riêng của nhà cung cấp.
 >
-> 🖼 Bản vẽ: **[architecture-overview.html](architecture-overview.html)** (mở bằng trình duyệt). Khối Mermaid dưới đây vẫn là nguồn nội dung; khi sửa thì sửa cả hai.
+> Bản vẽ tay: [architecture-overview.html](architecture-overview.html) (mở bằng trình duyệt). Khối Mermaid dưới đây là nguồn nội dung; sửa sơ đồ thì sửa cả hai file.
 
 ```mermaid
 flowchart LR

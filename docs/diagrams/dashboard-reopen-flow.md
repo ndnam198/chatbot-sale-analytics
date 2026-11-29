@@ -2,7 +2,7 @@
 
 > Thuộc [§3.5](../system-design.md#35-mở-lại-dashboard-đã-lưu--độ-mới-n4-n7) trong [`system-design.md`](../system-design.md).
 >
-> 🖼 Bản vẽ: **[dashboard-reopen-flow.html](dashboard-reopen-flow.html)** (mở bằng trình duyệt). Khối Mermaid dưới đây vẫn là nguồn nội dung; khi sửa thì sửa cả hai.
+> Bản vẽ tay: [dashboard-reopen-flow.html](dashboard-reopen-flow.html) (mở bằng trình duyệt). Khối Mermaid dưới đây là nguồn nội dung; sửa sơ đồ thì sửa cả hai file.
 
 ```mermaid
 sequenceDiagram

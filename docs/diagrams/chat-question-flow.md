@@ -2,7 +2,7 @@
 
 > Thuộc [§3.2](../system-design.md#32-luồng-câu-hỏi-hỏi-tiếp-đa-nghĩa-thiếu-dữ-liệu-f1f3-n4) trong [`system-design.md`](../system-design.md).
 >
-> 🖼 Bản vẽ: **[chat-question-flow.html](chat-question-flow.html)** (mở bằng trình duyệt). Khối Mermaid dưới đây vẫn là nguồn nội dung; khi sửa thì sửa cả hai.
+> Bản vẽ tay: [chat-question-flow.html](chat-question-flow.html) (mở bằng trình duyệt). Khối Mermaid dưới đây là nguồn nội dung; sửa sơ đồ thì sửa cả hai file.
 
 ```mermaid
 sequenceDiagram
