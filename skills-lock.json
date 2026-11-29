@@ -8,6 +8,13 @@
       "skillPath": "skills/diagram-design/SKILL.md",
       "computedHash": "d48c9ab592486435222c760c347b99e6e27d89b103aaf6b2808b2dec2b57d466"
     },
+    "humanizer": {
+      "source": "blader/humanizer",
+      "commit": "a32f24407364c74c812b43c15926d638bee1e072",
+      "sourceType": "github",
+      "skillPath": "SKILL.md",
+      "computedHash": "6da5d71e32eb66770b4c1ebe38b7e5c271bfca6290c9248aeb8449a84dbfe914"
+    },
     "system-design": {
       "source": "wondelai/skills",
       "commit": "c37678106e63ef1c5472d848fb3d8b8c5b33fafe",

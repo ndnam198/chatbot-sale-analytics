@@ -9,6 +9,7 @@ A **system-design practice repo**, not a software project. There is no code, bui
 - `requirement.md` — the problem statement (Vietnamese). Source of truth for functional requirements (F1–F6) and the measurable NFRs (N1–N10) the design must satisfy.
 - `docs/system-design.md` — the current worked design (Vietnamese): decisions D1–D8, estimation, Mermaid architecture diagrams (current `architecture-overview-v2`, plus v1 kept for comparison), service choices with alternatives considered (§2.3) and an Azure-vs-OSS cost review (§2.6 — Azure is the backbone; OSS running on Azure is the main choice where it is cheaper without adding self-operated stateful/security-critical components), deep dives, trade-offs, a requirement→design traceability matrix (§7), and a self-score against the system-design skill's Quick Diagnostic (§8).
 - `.agents/skills/system-design/` (symlinked from `.claude/skills/system-design`) — the installed `system-design` skill (wondelai/skills), pinned in `skills-lock.json`. Its `references/` hold the four-step process, building blocks, estimation numbers, DB scaling, reliability. Don't edit it; reinstall via `npx skills`.
+- `.agents/skills/humanizer/` (symlinked from `.claude/skills/humanizer`) — the installed `humanizer` skill (blader/humanizer), pinned in `skills-lock.json`. Rewrites prose to remove AI-writing tells without changing what it says. Same rules: don't edit it; reinstall via `npx skills`.
 
 ## Who you're working with (affects how to respond)
 
@@ -16,6 +17,8 @@ The user is a software engineer, mostly frontend (Flutter), with ~1 year of Pyth
 
 - Teach, don't just produce: for each component, explain what it is, **why it was chosen over the alternatives**, and what trade-off it introduces. Map Azure concepts to GCP/K8s equivalents they already know (e.g. Container Apps ≈ Cloud Run/GKE+HPA via KEDA, Azure Managed Redis ≈ Memorystore, Log Analytics/KQL ≈ Coralogix/Grafana queries, Managed Identity ≈ Workload Identity).
 - Reply in Vietnamese by default (the requirement and design docs are in Vietnamese); keep Azure/technical terms in English.
+- **Apply the `humanizer` skill to all prose you write**: chat replies to the user *and* every document you create or edit (`docs/`, diagram notes, `AGENTS.md` itself). Load the skill before writing, draft, then run its check pass before sending or saving. Its patterns apply to Vietnamese too: treat the Vietnamese equivalents of the tells it lists (e.g. "không chỉ… mà còn…", one-line closers, forced triads, em-dash chains, inflated words) the same way.
+- Humanizing must never change content: keep every number, NFR ID (N1–N10, F1–F6, D1–D8), Azure/technical term, table, Mermaid block, and code or JSON snippet exactly as is. Only the surrounding prose is rewritten.
 - Follow the skill's four-step process: requirements → estimates → high-level design → deep dives → trade-offs. Start from requirements, not solutions; justify with numbers.
 - When the user's own design differs from `docs/system-design.md`, review it against the NFRs rather than steering them to the reference answer.
 
