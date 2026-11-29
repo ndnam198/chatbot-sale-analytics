@@ -13,6 +13,7 @@
 | D5 | **Cache kết quả theo `(query, scope quyền, data_version)`**, kiểm tra quyền *trước* khi đọc cache; prewarm sau mỗi lần kho cập nhật. | Giảm truy vấn lặp để đạt mục tiêu p95 8s khi mở lại và 15s khi hỏi, đồng thời đáp ứng yêu cầu về quyền và độ mới. |
 | D6 | **Quyền được tính phía server mỗi request** từ cache entitlement TTL ngắn, đồng bộ từ Entra ID (Graph change notifications + delta poll). Không tin claim trong token cho phạm vi vùng. | Thu hồi quyền có hiệu lực ≤ 5 phút dù access token Entra sống 60–90 phút. |
 | D7 | **Một region, zone-redundant** cho mọi thành phần; DR bằng IaC + PITR. | 99,5%/tháng và RTO 2h/RPO 24h không cần active-active đa region. |
+| D8 | **Azure là nền (mạng, identity, compute, phần cứng); dùng mã nguồn mở (OSS) chạy trên Azure khi OSS rẻ hơn rõ rệt mà không thêm thành phần stateful/bảo mật phải tự vận hành** (v2): PostgreSQL Flexible thay Azure SQL, hàng đợi job trong PostgreSQL thay Service Bus Premium, nhãn trong semantic YAML thay Purview, k6 thay Azure Load Testing. | Giảm ước tính ~0,9–1,3K USD/tháng (§2.6) mà vẫn giữ mọi NFR; những chỗ OSS không đáng (WAF, LLM, Redis, Key Vault, Monitor) vẫn dùng Azure. |
 
 ---
 
@@ -91,25 +92,29 @@
 
 ### 2.2 Sơ đồ
 
-> 📐 Sơ đồ kiến trúc: **[diagrams/architecture-overview.md](diagrams/architecture-overview.md)** — người dùng → Front Door → Container Apps trong VNet → Azure OpenAI / Redis / SQL / Service Bus / kho dữ liệu.
+> 📐 Sơ đồ kiến trúc hiện hành (**v2**): **[diagrams/architecture-overview-v2.md](diagrams/architecture-overview-v2.md)** — người dùng → Front Door → Container Apps trong VNet → Azure OpenAI / Redis / PostgreSQL (metadata + job queue) / kho dữ liệu; thành phần OSS tô xanh.
+>
+> 📐 Bản v1 (toàn dịch vụ Azure, giữ để so sánh): [diagrams/architecture-overview.md](diagrams/architecture-overview.md) — Azure SQL, Service Bus Premium, Purview.
 
-### 2.3 Dịch vụ Azure được chọn và lý do
+### 2.3 Dịch vụ được chọn và lý do
+
+> Bảng này phản ánh **v2**. Cột "Phương án đã cân nhắc" gồm cả dịch vụ Azure của v1 lẫn OSS thay thế; phân tích chi phí và tiêu chí chọn Azure/OSS ở **§2.6**. Ký hiệu: 🟢 OSS chạy trên Azure, 🔷 dịch vụ Azure.
 
 | Nhu cầu | Dịch vụ | Lý do chọn | Phương án đã cân nhắc |
 |---|---|---|---|
-| Đăng nhập | **Microsoft Entra ID** (app registration, app roles, security groups) | Yêu cầu bắt buộc; SSO, MFA, Conditional Access. | — |
-| Ingress | **Azure Front Door Premium + WAF** với **Private Link origin** | Chỉ một điểm vào public, WAF, TLS; backend không có IP public. | Application Gateway WAF v2 (dùng nếu chỉ truy cập nội bộ qua VPN/ExpressRoute). |
-| Compute | **Azure Container Apps** (môi trường *internal*, workload profiles, zone-redundant) | Microservice nhẹ, autoscale KEDA theo HTTP/queue, revisions cho blue-green/canary, ít vận hành hơn AKS. | AKS (thêm chi phí vận hành cho tải hiện tại); App Service (khó tách nhiều worker). |
-| LLM | **Azure OpenAI trong Azure AI Foundry**, model GPT-4.1-class (hoặc model GA mới nhất tại thời điểm triển khai), structured outputs, private endpoint, `disableLocalAuth` | Chạy trên Azure; dữ liệu không dùng huấn luyện; hỗ trợ JSON schema output cho intent. Xin **modified abuse monitoring** để prompt không bị lưu 30 ngày. | Copilot trong Power BI / Fabric (gửi dữ liệu kết quả vào LLM → vi phạm N1). |
-| Phát hiện dữ liệu nhạy cảm | **Microsoft Presidio** (hoặc container Azure AI Language PII) chạy **trong VNet**, + từ điển giá trị & quy tắc phân loại của khách hàng | Phát hiện ngay trong mạng riêng, không gửi câu hỏi thô ra dịch vụ ngoài. | Gọi Azure AI Language PII SaaS (câu hỏi thô rời khỏi ranh giới ứng dụng). |
-| Nhãn phân loại | **Microsoft Purview** (nếu KH dùng) → import vào semantic layer | Một nguồn nhãn cho cột; semantic layer bổ sung nhãn cho metric/tổ hợp. | Khai báo tay trong YAML (vẫn hỗ trợ, là fallback). |
-| Metadata ứng dụng | **Azure SQL Database** (General Purpose, zone-redundant, TDE, PITR 35 ngày) | Quan hệ: dashboard–tile–share–ACL; transaction; backup tự động đáp ứng RPO. | Cosmos DB (không cần scale ngang, ACL/join phù hợp SQL hơn). |
-| Cache | **Azure Managed Redis** (zone-redundant, private endpoint, Entra auth) | Result cache, entitlement cache, single-flight lock. | Azure Cache for Redis (đang trong lộ trình ngừng). |
-| Hàng đợi | **Azure Service Bus Premium** (private endpoint) | Job prewarm, xuất audit, xử lý sự kiện quyền; retry/dead-letter. | Storage Queue (rẻ hơn, đủ dùng nếu cần tiết kiệm). |
-| Bí mật | **Key Vault** + **Managed Identity** | Không có secret trong code; khóa CMK nếu KH yêu cầu. | — |
-| Quan sát & kiểm toán | **Application Insights** (OpenTelemetry) + **Log Analytics** (bảng audit tùy biến, retention 90 ngày) + export **Blob immutable** | Một chỗ truy vấn KQL; retention theo bảng; WORM cho bằng chứng kiểm toán. | — |
-| Kiểm thử tải | **Azure Load Testing** | Gửi đồng thời 20 yêu cầu tạo dashboard và 20 câu hỏi văn bản. Đo p95 riêng theo §5.5. | — |
-| IaC/CI-CD | Bicep hoặc Terraform + GitHub Actions/Azure DevOps | Dựng lại toàn bộ môi trường trong < 1h (phục vụ RTO). | — |
+| Đăng nhập | 🔷 **Microsoft Entra ID** (app registration, app roles, security groups) | Yêu cầu bắt buộc; SSO, MFA, Conditional Access. | — (bắt buộc theo đề; Keycloak không được xét) |
+| Ingress | 🔷 **Azure Front Door Premium + WAF** với **Private Link origin** | Chỉ một điểm vào public, WAF managed rules, DDoS ở edge, TLS; backend không có IP public. | Application Gateway WAF v2 (nếu chỉ truy cập nội bộ qua VPN/ExpressRoute); 🟢 Traefik/NGINX + Coraza WAF (OWASP CRS) sau Azure Load Balancer — rẻ hơn nhưng tự vận hành lớp bảo mật biên (§2.6). |
+| Compute | 🔷 **Azure Container Apps** (môi trường *internal*, workload profiles, zone-redundant) | Microservice nhẹ, autoscale KEDA theo HTTP/queue, revisions cho blue-green/canary, ít vận hành hơn AKS. Bản thân ACA dựng trên OSS (KEDA, Envoy) nên container chuyển sang Kubernetes được. | 🟢 AKS + KEDA (Kubernetes OSS; thêm chi phí vận hành cho tải hiện tại); App Service (khó tách nhiều worker). |
+| LLM | 🔷 **Azure OpenAI trong Azure AI Foundry**, model GPT-4.1-class (hoặc model GA mới nhất tại thời điểm triển khai), structured outputs, private endpoint, `disableLocalAuth` | Chạy trên Azure; dữ liệu không dùng huấn luyện; hỗ trợ JSON schema output cho intent; không phải vận hành GPU. Xin **modified abuse monitoring** để prompt không bị lưu 30 ngày. LLM Gateway gọi qua API OpenAI-compatible nên đổi provider chỉ là cấu hình. | Copilot trong Power BI / Fabric (gửi dữ liệu kết quả vào LLM → vi phạm N1); 🟢 model open-weight (Qwen/Llama/Mistral) trên **vLLM** chạy GPU VM Azure — chuyển khi hóa đơn token vượt chi phí 2 GPU VM (§2.6). |
+| Phát hiện dữ liệu nhạy cảm | 🟢 **Microsoft Presidio** (OSS) chạy **trong VNet**, + từ điển giá trị & quy tắc phân loại của khách hàng | Phát hiện ngay trong mạng riêng, không gửi câu hỏi thô ra dịch vụ ngoài; tùy biến recognizer; không tốn phí theo lượt. | Container Azure AI Language PII (trả phí, ít tùy biến); gọi Azure AI Language PII SaaS (câu hỏi thô rời khỏi ranh giới ứng dụng). |
+| Nhãn phân loại | 🟢 **Khai báo trong semantic YAML (git)**, review qua PR, CI kiểm tra mọi cột/metric đều có nhãn | Semantic layer vốn đã là nguồn duy nhất cho metric; nhãn đi cùng version, rollback cùng nhau; không tốn phí dịch vụ. | 🔷 Microsoft Purview — chỉ dùng làm **nguồn import** nếu KH đã có (v1 dùng làm nguồn chính); 🟢 OpenMetadata/DataHub (khi KH cần data catalog có UI cho nhiều hệ thống). |
+| Metadata ứng dụng | 🟢 **Azure Database for PostgreSQL Flexible Server** (General Purpose, zone-redundant HA, encryption at rest, PITR 35 ngày, Entra auth, private access) | Quan hệ: dashboard–tile–share–ACL; transaction; `JSONB` cho intent/chart spec; engine OSS nên không lock-in, nhưng Azure vẫn vận hành (backup, HA, patch). Rẻ hơn Azure SQL cùng cấu hình (§2.6). | 🔷 Azure SQL Database (v1); Cosmos DB (không cần scale ngang, ACL/join phù hợp SQL hơn); PostgreSQL tự cài trên VM (tự lo HA/backup → không đáng). |
+| Cache | 🔷 **Azure Managed Redis** (zone-redundant, private endpoint, Entra auth) | Result cache, entitlement cache, single-flight lock. | Azure Cache for Redis (đang trong lộ trình ngừng); 🟢 Valkey/Redis OSS tự chạy — **dùng cho dev/test**, không dùng prod (stateful, HA đa zone phải tự làm, §2.6). |
+| Hàng đợi | 🟢 **Bảng job queue trong chính PostgreSQL** (`SELECT … FOR UPDATE SKIP LOCKED`, thư viện kiểu Procrastinate hoặc tự viết), KEDA `postgresql` scaler | Tải rất nhỏ (~1 job/giây trung bình, vài nghìn job/giờ khi prewarm); enqueue trong **cùng transaction** với thay đổi dữ liệu (transactional outbox) → không mất sự kiện audit/share; không thêm dịch vụ, không thêm private endpoint. | 🔷 Service Bus Premium (v1; ~680 USD/tháng chỉ để có private endpoint); 🔷 Storage Queue (rẻ, có private endpoint, nhưng không có dead-letter/transaction với DB); 🟢 RabbitMQ/NATS JetStream tự chạy (thêm thành phần stateful). |
+| Bí mật | 🔷 **Key Vault** + **Managed Identity** | Không có secret trong code; khóa CMK nếu KH yêu cầu; chi phí chỉ vài USD/tháng. | 🟢 OpenBao (fork OSS của HashiCorp Vault) — tự vận hành một thành phần bảo mật cấp cao, đắt hơn Key Vault. |
+| Quan sát & kiểm toán | 🔷 **Application Insights** (SDK OpenTelemetry) + **Log Analytics** (bảng audit tùy biến, retention 90 ngày) + export **Blob immutable** | Một chỗ truy vấn KQL; retention theo bảng; WORM cho bằng chứng kiểm toán. SDK OTel giữ khả năng đổi backend. | 🟢 OTel Collector + Grafana stack (Prometheus, Loki, Tempo, Grafana; Loki/Tempo lưu trên Blob) — chuyển khi telemetry > ~10 GB/ngày (§2.6). Audit vẫn ở Log Analytics + Blob. |
+| Kiểm thử tải | 🟢 **k6** (kèm module browser) chạy dưới dạng **Container Apps Job** trong VNet, script lưu trong git | Đo được thời điểm UI hiển thị đủ trong trình duyệt (đúng định nghĩa N4), chạy từ trong mạng riêng, chạy trong CI, không phí theo virtual-user-hour. | 🔷 Azure Load Testing (JMeter/Locust, mạnh về tải HTTP, nhưng không đo thời điểm render trên trình duyệt). |
+| IaC/CI-CD | 🟢 **OpenTofu/Terraform** (azurerm provider) + GitHub Actions/Azure DevOps | Dựng lại toàn bộ môi trường trong < 1h (phục vụ RTO); cùng công cụ đã dùng ở GCP. | 🔷 Bicep (chỉ cho Azure, không cần state file). |
 
 ### 2.4 API chính (BFF)
 
@@ -138,17 +143,64 @@ Mỗi kết quả trả về có khối `meta` (cho từng tile nếu là dashbo
 }
 ```
 
-### 2.5 Mô hình dữ liệu ứng dụng (Azure SQL)
+### 2.5 Mô hình dữ liệu ứng dụng (Azure Database for PostgreSQL)
 
 ```
-dashboard(id, owner_oid, title, semantic_version, created_at, updated_at, row_version)
-tile(id, dashboard_id, position, intent_json, chart_spec_json, semantic_version)
+dashboard(id, owner_oid, title, semantic_version, created_at, updated_at, version)   -- version: optimistic locking
+tile(id, dashboard_id, position, intent JSONB, chart_spec JSONB, semantic_version)
 share(dashboard_id, principal_id, principal_type[user|group], role[viewer|editor], granted_by, granted_at)
 conversation(id, owner_oid, created_at)
-turn(id, conversation_id, seq, sanitized_question, intent_json, status, created_at)   -- không lưu kết quả dữ liệu
+turn(id, conversation_id, seq, sanitized_question, intent JSONB, status, created_at)   -- không lưu kết quả dữ liệu
 semantic_model(version, yaml_blob_ref, published_at, published_by)
-golden_question(id, question, expected_intent_json, expected_value_ref, scope)
+golden_question(id, question, expected_intent JSONB, expected_value_ref, scope)
+job(id, queue[prewarm|audit|entitlement], payload JSONB, status, attempts, run_after, locked_until, created_at)
+    -- hàng đợi: worker lấy job bằng SELECT … FOR UPDATE SKIP LOCKED; attempts > N → status = dead (dead-letter)
+    -- payload chỉ chứa ID (tile_id, scope_hash, data_version, event id), không chứa dữ liệu kinh doanh
 ```
+
+`job` nằm cùng DB nên một thao tác như "chia sẻ dashboard" ghi `share` và sự kiện audit `dashboard.shared` trong **cùng một transaction** (transactional outbox): không thể có share mà thiếu audit, hoặc ngược lại.
+
+### 2.6 Azure hay mã nguồn mở? Rà soát chi phí (v2)
+
+**Bối cảnh.** v1 chọn toàn dịch vụ Azure. v2 rà lại từng dịch vụ: chỗ nào có phần mềm mã nguồn mở (OSS) làm được gần tương đương, chạy trên chính hạ tầng Azure, mà rẻ hơn và không làm yếu NFR thì đổi sang OSS. **Azure vẫn là nền**: VNet/Private Link, Entra ID/Managed Identity, Container Apps và phần cứng đều là Azure; OSS chỉ thay *phần mềm* chạy trên đó.
+
+**Ba cách "dùng OSS trên Azure"** — khác nhau ở ai chịu vận hành:
+
+| Mức | Ví dụ | Ai vận hành (backup, HA, patch) | Khi nào hợp lý |
+|---|---|---|---|
+| A. Dịch vụ Azure managed chạy engine OSS | Azure Database for PostgreSQL Flexible Server | Azure | Gần như luôn tốt hơn bản độc quyền cùng chức năng nếu rẻ hơn: không lock-in, vẫn không phải tự vận hành. ≈ Cloud SQL for PostgreSQL bên GCP. |
+| B. Thư viện / pattern OSS trong thành phần đã có | Job queue bằng bảng PostgreSQL, Presidio trong Guard, nhãn trong YAML | Đội ứng dụng, nhưng **không thêm thành phần hạ tầng nào** | Khi tải nhỏ và thành phần sẵn có gánh được. |
+| C. Tự chạy server OSS trên ACA/AKS/VM | Valkey, RabbitMQ, Grafana stack, vLLM trên GPU VM, Traefik + Coraza WAF | Đội ứng dụng: HA đa zone, backup, nâng cấp, vá bảo mật, trực sự cố | Chỉ khi tiết kiệm lớn hơn hẳn công vận hành, hoặc có năng lực mà Azure không có. Container Apps không có StatefulSet như Kubernetes nên chạy thành phần stateful ở đây càng khó. |
+
+**Tiêu chí để OSS thành lựa chọn chính:** (1) tiết kiệm rõ rệt sau khi trừ công vận hành; (2) không biến một thành phần **stateful** hoặc **trọng yếu về bảo mật** (WAF, secret, LLM boundary) thành thứ đội phải tự vận hành ở prod; (3) không làm yếu N1, N2, N5, N9, N10; (4) đội có kỹ năng (đội đã quen PostgreSQL, Terraform, Grafana từ GCP).
+
+**Rà soát từng dịch vụ** (chi phí là **ước tính theo giá niêm yết pay-as-you-go, USD/tháng, chưa xác minh** — phải kiểm lại bằng Azure Pricing Calculator cho region thực tế):
+
+| Thành phần | Azure (v1) | OSS thay thế | Mức trùng chức năng | Chi phí ước tính: Azure → OSS | OSS tốt hơn khi | Chọn ở v2 |
+|---|---|---|---|---|---|---|
+| Hàng đợi | Service Bus Premium 1 MU | Bảng job trong PostgreSQL (mức B) | Đủ cho queue, retry, dead-letter, delay. Thiếu pub/sub fan-out, session, throughput lớn | ~680 → ~0 (dùng DB sẵn có) | Tải < vài trăm job/giây và không cần topic/subscription. Hệ này ~1 job/giây. Service Bus Standard rẻ nhưng **không có private endpoint** (vi phạm N2), nên v1 buộc phải lên Premium | 🟢 **OSS** |
+| Metadata ứng dụng | Azure SQL DB GP 2 vCore, zone-redundant | PostgreSQL Flexible GP 2 vCore + zone-redundant HA (mức A) | Tương đương: transaction, PITR, HA, Entra auth, private access, encryption at rest | ~450–550 → ~270–320 | Gần như luôn, trừ khi KH bắt buộc SQL Server hoặc đã có license (Azure Hybrid Benefit) | 🟢 **OSS** (engine) |
+| Nhãn phân loại | Microsoft Purview | Nhãn trong semantic YAML (mức B); OpenMetadata/DataHub (mức C) | Đủ cho nhu cầu của hệ này (nhãn cột + metric). Thiếu tự động quét/phát hiện trên toàn kho | Vài trăm (nếu mua mới) → 0 | KH chưa có Purview. Nếu KH đã trả tiền Purview → import nhãn vào YAML, không trả thêm | 🟢 **OSS**; Purview là nguồn import tùy chọn |
+| Phát hiện PII | Azure AI Language PII (container) | Microsoft Presidio (mức B) | Tương đương cho tiếng Anh; Presidio tùy biến recognizer dễ hơn | Phí theo lượt → 0 | Luôn — đã là lựa chọn ở v1 | 🟢 **OSS** (giữ nguyên) |
+| Kiểm thử tải | Azure Load Testing | k6 + k6 browser trong Container Apps Job | k6 **hơn** ở chỗ đo được thời điểm render trên trình duyệt | Thấp (vài chục) → gần 0 | Lý do chính là năng lực đo đúng N4, không phải giá | 🟢 **OSS** |
+| IaC | Bicep | OpenTofu/Terraform | Tương đương cho Azure | 0 → 0 | Đội đã quen Terraform từ GCP; một công cụ cho nhiều cloud | 🟢 **OSS** |
+| Ingress + WAF | Front Door Premium + WAF | Traefik/NGINX + Coraza (OWASP CRS) sau Azure Load Balancer (mức C) | Thiếu: DDoS ở edge toàn cầu, managed rule set tự cập nhật, Private Link tới ACA internal | ~350+ → ~100–150 compute + công vận hành | Khi chỉ truy cập nội bộ qua VPN — nhưng khi đó Application Gateway (Azure) vẫn đơn giản hơn | 🔷 **Azure** — đây là cửa ngõ public duy nhất, sai một rule là lộ hệ thống |
+| Compute | Container Apps | AKS + KEDA | AKS linh hoạt hơn (StatefulSet, operator) | Tương đương phần node; AKS thêm công vận hành cluster | Khi cần chạy nhiều thành phần stateful tự quản (Valkey, Grafana stack, vLLM) — khi đó đổi sang AKS hợp lý hơn | 🔷 **Azure** (ACA vốn dựng trên KEDA/Envoy OSS) |
+| LLM | Azure OpenAI | vLLM + model open-weight (Qwen/Llama/Mistral 30–70B) trên GPU VM Azure (mức C) | Intent JSON là bài toán hẹp, model mở + constrained decoding làm được; chất lượng phải qua golden set 100% | Token: giả sử 20K câu/ngày × 5,5K token ≈ **~2–8K** tùy model và prompt caching (ước tính) → 2 GPU VM A100 (một mỗi zone) ≈ **~5–6K** cố định | Hóa đơn token **ổn định** vượt chi phí 2 GPU VM **và** model mở đạt 100% golden set. Lợi thêm: không có prompt nào rời VNet | 🔷 **Azure** lúc đầu. Đòn bẩy rẻ hơn trước tiên: model mini, prompt caching cho phần catalog tĩnh, verified queries bỏ qua LLM. Gateway giữ API OpenAI-compatible để đổi sang vLLM chỉ bằng cấu hình |
+| Cache | Azure Managed Redis (ZR) | Valkey/Redis OSS trên ACA (mức C) | Tương đương về lệnh; thiếu HA đa zone + failover managed, Entra auth | ~150–400 → ~50–100 | Dev/test: luôn. Prod: chỉ khi đã chạy AKS và có operator HA | 🔷 **Azure** cho prod; 🟢 Valkey cho dev/test |
+| Bí mật | Key Vault | OpenBao (mức C) | Tương đương; OpenBao mạnh hơn về dynamic secret | ~5 → ~100+ compute + vận hành | Gần như không bao giờ trên Azure | 🔷 **Azure** — ví dụ cho thấy OSS không phải lúc nào cũng rẻ hơn |
+| Telemetry | App Insights + Log Analytics | OTel Collector + Prometheus/Loki/Tempo/Grafana, lưu trên Blob (mức C) | Tương đương; đội đã quen Grafana | Giả sử 1–3 GB/ngày ≈ 70–250 → ~100–200 compute + vận hành | Khi telemetry > ~10 GB/ngày (Log Analytics ~700+ USD/tháng). Code đã dùng OTel SDK nên chỉ đổi exporter | 🔷 **Azure**; xem lại khi lượng log tăng |
+| Audit 90 ngày | Log Analytics custom table + Blob immutable | Bảng PostgreSQL + Blob immutable | Tương đương; Log Analytics có RBAC theo bảng | ~5–10 (≈70 MB/ngày) → 0 | Không đáng: chi phí nhỏ, bằng chứng tuân thủ nên ở nơi tách khỏi DB ứng dụng | 🔷 **Azure** |
+| Đăng nhập | Entra ID | Keycloak | — | — | Không áp dụng: đề bắt buộc Entra ID | 🔷 **Azure** |
+
+**Tổng tiết kiệm ước tính của v2:** Service Bus (~680) + chênh lệch Azure SQL → PostgreSQL (~150–250) + Purview nếu KH chưa có (~vài trăm) ≈ **0,9–1,3K USD/tháng**, không thêm thành phần stateful phải tự vận hành. Đây là ước tính để định hướng, phải xác minh bằng Pricing Calculator.
+
+**Những gì v2 phải đổi theo** (đã cập nhật ở các mục liên quan):
+- Prewarm, audit, sự kiện quyền đi qua bảng `job` trong PostgreSQL thay vì Service Bus (§2.5, §3.5, §5.1). KEDA `postgresql` scaler đếm job `pending` để scale worker — tương đương HPA theo queue length bên GKE.
+- PostgreSQL trở thành điểm phụ thuộc của cả metadata lẫn hàng đợi. Chấp nhận được vì DB metadata đã nằm trên đường chính của mở dashboard (DB lỗi thì dashboard cũng lỗi); hàng đợi không làm tăng số thành phần có thể hỏng.
+- Phục hồi dùng PITR và zone-redundant HA của PostgreSQL Flexible thay cho Azure SQL (§5.3, §5.4).
+
+**Bảng đối chiếu sang GCP** (để dễ hình dung): Front Door + WAF ≈ Cloud Load Balancing + Cloud Armor; Container Apps ≈ Cloud Run (KEDA ≈ HPA theo metric ngoài); PostgreSQL Flexible ≈ Cloud SQL for PostgreSQL; Service Bus ≈ Pub/Sub / Cloud Tasks; Managed Redis ≈ Memorystore; Key Vault ≈ Secret Manager + Cloud KMS; Log Analytics/KQL ≈ Cloud Logging / Coralogix; Purview ≈ Dataplex; Managed Identity ≈ Workload Identity.
 
 ---
 
@@ -303,7 +355,7 @@ Dùng **PTU (provisioned)** hoặc Data Zone Standard. Sizing ban đầu theo §
 
 **Độ mới ≤ 15 phút (data_version):**
 1. Refresh Worker poll watermark của kho **mỗi 1 phút** (hoặc nhận sự kiện từ pipeline).
-2. Watermark đổi → tạo `data_version` mới (ở trạng thái *warming*) → đẩy job prewarm vào Service Bus cho **top-N tile** (theo lượt mở 7 ngày) × **scope đang hoạt động**. Ví dụ 200 tile × 15 scope = 3.000 truy vấn ÷ 16 đồng thời × ~1s ≈ **3–4 phút**.
+2. Watermark đổi → tạo `data_version` mới (ở trạng thái *warming*) → ghi job prewarm vào bảng `job` trong PostgreSQL (cùng transaction với bản ghi `data_version`) cho **top-N tile** (theo lượt mở 7 ngày) × **scope đang hoạt động**. Ví dụ 200 tile × 15 scope = 3.000 truy vấn ÷ 16 đồng thời × ~1s ≈ **3–4 phút**.
 3. Chuyển con trỏ `current_data_version` khi prewarm xong **hoặc sau 10 phút**, cái nào đến trước. Trong lúc warming vẫn phục vụ version cũ (nhãn as-of cũ hiển thị đúng).
 4. Độ trễ xấu nhất = 1 phút phát hiện + 10 phút → **≤ 11 phút < 15 phút**. Cảnh báo nếu `now − as_of_watermark_switch > 12 phút`.
 
@@ -325,9 +377,9 @@ Dùng **PTU (provisioned)** hoặc Data Zone Standard. Sizing ban đầu theo §
 |---|---|
 | Read-only với kho | Managed identity riêng của Query Service/Worker chỉ có `SELECT` trên schema view/aggregate đã thống nhất; không có quyền DDL/DML. Compiler chỉ sinh `SELECT`; thêm `statement timeout`, row limit, bộ phân tích SQL từ chối mọi câu không phải `SELECT`. |
 | Kiểm tra quyền phía server | §3.4; frontend chỉ ẩn/hiện UI, không là nơi kiểm quyền. |
-| Xử lý nội bộ, mạng riêng | Container Apps môi trường *internal* trong VNet; private endpoint cho SQL, Redis, Service Bus, Key Vault, Storage, Azure OpenAI, kho; tắt public network access; ingress duy nhất là Front Door Premium qua Private Link; egress qua Azure Firewall/NAT, chỉ cho phép Entra/Graph và các endpoint cần thiết. |
-| Mã hóa khi truyền | TLS 1.2+ end-to-end (Front Door → Container Apps → dịch vụ PaaS), Redis TLS-only, SQL `Encrypt=True`. |
-| Mã hóa khi lưu | SQL TDE, Redis/Storage/Service Bus encryption at rest; CMK trong Key Vault nếu KH yêu cầu. |
+| Xử lý nội bộ, mạng riêng | Container Apps môi trường *internal* trong VNet; private access/private endpoint cho PostgreSQL, Redis, Key Vault, Storage, Azure OpenAI, kho; tắt public network access; ingress duy nhất là Front Door Premium qua Private Link; egress qua Azure Firewall/NAT, chỉ cho phép Entra/Graph và các endpoint cần thiết. |
+| Mã hóa khi truyền | TLS 1.2+ end-to-end (Front Door → Container Apps → dịch vụ PaaS), Redis TLS-only, PostgreSQL `require_secure_transport=on` + client `sslmode=verify-full`. |
+| Mã hóa khi lưu | PostgreSQL Flexible, Redis, Storage đều encryption at rest; CMK trong Key Vault nếu KH yêu cầu. |
 | Không dùng dữ liệu để huấn luyện | Azure OpenAI không dùng dữ liệu khách hàng để huấn luyện; không fine-tune với dữ liệu KH; modified abuse monitoring; không lưu prompt. Ghi vào hợp đồng/DPA. |
 | Prompt injection | LLM không có tool ghi, không sinh SQL; đầu ra bị ràng JSON Schema + validate với catalog; mọi ID lạ bị loại. |
 | Bí mật | Managed identity khắp nơi, Key Vault cho phần còn lại; không connection string có mật khẩu. |
@@ -341,7 +393,7 @@ Dùng **PTU (provisioned)** hoặc Data Zone Standard. Sizing ban đầu theo §
 - Sự kiện: `query.executed`, `dashboard.opened|shared|unshared|saved`, `access.denied`, `llm.call` (qua Gateway), `guard.decision`, `entitlement.changed`.
 - Trường: `actor_oid`, `timestamp`, `action`, `resource_id`, `scope` (vùng, metric ID, khoảng thời gian), `decision` (allow/deny/partial + lý do), `data_version`, `trace_id`, `semantic_version`, hash của intent.
 - **Không ghi:** giá trị kết quả, câu hỏi thô (chỉ lưu bản đã làm sạch nếu cần, hoặc hash), placeholder map.
-- Đường đi: service → Service Bus → writer → **Log Analytics custom table** (retention 90 ngày, RBAC theo bảng) + export **Blob immutable (WORM) 90 ngày**.
+- Đường đi: service → bảng `job` (queue `audit`, transactional outbox trong PostgreSQL) → audit worker → Logs Ingestion API → **Log Analytics custom table** (retention 90 ngày, RBAC theo bảng) + export **Blob immutable (WORM) 90 ngày**.
 
 ### 5.2 Giám sát & cảnh báo
 
@@ -359,12 +411,13 @@ Dùng **PTU (provisioned)** hoặc Data Zone Standard. Sizing ban đầu theo §
 | Độ trễ đồng bộ entitlement | > 3 phút |
 | Golden set hằng ngày | < 100% |
 | Availability synthetic (dashboard + chat) | theo SLO burn-rate |
+| Hàng đợi `job`: số job `pending` lâu nhất / số job `dead` | > 5 phút / > 0 |
 
-Health checks: liveness/readiness cho mỗi Container App; readiness phụ thuộc Redis/SQL nhưng **không** phụ thuộc Azure OpenAI (để dashboard vẫn chạy khi LLM lỗi).
+Health checks: liveness/readiness cho mỗi Container App; readiness phụ thuộc Redis/PostgreSQL nhưng **không** phụ thuộc Azure OpenAI (để dashboard vẫn chạy khi LLM lỗi).
 
 ### 5.3 Sẵn sàng 99,5% (N9)
 
-- Mọi thành phần zone-redundant: Container Apps (≥ 2 replica/app trải nhiều zone), SQL ZR, Managed Redis ZR, Service Bus Premium, Front Door (global).
+- Mọi thành phần zone-redundant: Container Apps (≥ 2 replica/app trải nhiều zone), PostgreSQL Flexible với zone-redundant HA (standby đồng bộ ở zone khác, failover tự động ~1–2 phút, ước tính), Managed Redis ZR, Front Door (global). Hàng đợi nằm trong PostgreSQL nên hưởng cùng HA.
 - **Suy giảm từng phần:** LLM lỗi → chat báo tạm không khả dụng, dashboard và catalog vẫn chạy; kho chậm → phục vụ cache version hiện tại (as-of hiển thị rõ).
 - SLO đo riêng cho dashboard và chat; ngân sách lỗi 3h39m/tháng.
 
@@ -373,16 +426,16 @@ Health checks: liveness/readiness cho mỗi Container App; readiness phụ thu�
 | Kịch bản | Cách phục hồi | RTO / RPO |
 |---|---|---|
 | Deploy lỗi | Container Apps revision rollback (chuyển traffic) | phút / 0 |
-| Hỏng dữ liệu dashboard (bug, xóa nhầm) | SQL PITR về thời điểm trước sự cố (DB nhỏ < 10 GB) | < 1h / phút |
-| Mất môi trường ứng dụng | IaC dựng lại + restore SQL + Redis rỗng (tự prewarm) | < 2h / phút |
-| Thêm lớp an toàn cho RPO 24h | Export JSON dashboard hằng đêm ra Blob immutable (độc lập SQL backup) | — / ≤ 24h |
-| Mất cả region (ngoài phạm vi "sự cố ứng dụng") | Geo-restore SQL + IaC ở region cặp | best-effort; nếu KH cần cam kết → thêm SQL failover group |
+| Hỏng dữ liệu dashboard (bug, xóa nhầm) | PostgreSQL PITR (restore ra server mới) về thời điểm trước sự cố (DB nhỏ < 10 GB) | < 1h / phút |
+| Mất môi trường ứng dụng | IaC (OpenTofu) dựng lại + restore PostgreSQL + Redis rỗng (tự prewarm) | < 2h / phút |
+| Thêm lớp an toàn cho RPO 24h | Export JSON dashboard hằng đêm ra Blob immutable (độc lập backup của PostgreSQL) | — / ≤ 24h |
+| Mất cả region (ngoài phạm vi "sự cố ứng dụng") | Geo-restore PostgreSQL (bật geo-redundant backup) + IaC ở region cặp | best-effort; nếu KH cần cam kết → thêm read replica cross-region và promote khi sự cố |
 
 ### 5.5 Triển khai
 
 - CI: unit + contract test + **Guard leak test** (bộ câu hỏi chứa dữ liệu nhạy cảm/không xác định phải bị chặn 100%) + golden set intent match.
 - CD: Container Apps revisions — **canary 10% → 50% → 100%** theo p95/lỗi, rollback tự động; semantic model publish theo cùng pipeline (có version, rollback được).
-- Trước go-live và mỗi thay đổi lớn: dùng **Azure Load Testing** để mô phỏng đợt 40 yêu cầu, gồm 20 yêu cầu tạo dashboard và 20 câu hỏi văn bản gửi cùng lúc, cả với cache lạnh và cache ấm. Bài đo end-to-end dùng thời điểm gửi và thời điểm UI hiển thị đầy đủ trong trình duyệt. Nghiệm thu theo từng nhóm, ít nhất 95% yêu cầu trả đúng dạng và hiển thị đầy đủ trong 15s. Yêu cầu lỗi hoặc thiếu kết quả được tính là chưa hoàn tất. Đo riêng p95 mở lại dashboard đã lưu đủ 6 tile.
+- Trước go-live và mỗi thay đổi lớn: dùng **k6** (kèm k6 browser, chạy dưới dạng Container Apps Job trong VNet) để mô phỏng đợt 40 yêu cầu, gồm 20 yêu cầu tạo dashboard và 20 câu hỏi văn bản gửi cùng lúc, cả với cache lạnh và cache ấm. Bài đo end-to-end dùng thời điểm gửi và thời điểm UI hiển thị đầy đủ trong trình duyệt. Nghiệm thu theo từng nhóm, ít nhất 95% yêu cầu trả đúng dạng và hiển thị đầy đủ trong 15s. Yêu cầu lỗi hoặc thiếu kết quả được tính là chưa hoàn tất. Đo riêng p95 mở lại dashboard đã lưu đủ 6 tile.
 
 ---
 
@@ -394,9 +447,11 @@ Health checks: liveness/readiness cho mỗi Container App; readiness phụ thu�
 | Diễn giải bằng template, không đưa kết quả cho LLM | Không rò rỉ | Lời văn kém tự nhiên/ít insight | Bổ sung template cho từng dạng số liệu được hỗ trợ. |
 | Guard deny-by-default | Đáp ứng tuyệt đối N1 | Chặn nhầm (false positive) gây hỏi lại | Hỏi lại bằng UI chọn giá trị cục bộ; theo dõi tỷ lệ chặn; bổ sung allowlist. |
 | Không có semantic layer thương mại (dbt SL/Cube/Power BI) | Toàn quyền kiểm soát luồng LLM, không phụ thuộc vendor | Tự xây compiler & bảo trì | Phạm vi DSL hẹp; có thể thay compiler bằng Cube/dbt SL sau, giữ intent. |
-| Truy vấn trực tiếp kho + cache, không sao chép dữ liệu | Không thêm bản sao dữ liệu nhạy cảm; đơn giản | Phụ thuộc hiệu năng/concurrency của kho | Bảng tổng hợp (A4) + bulkhead; nếu load test fail → serving store riêng (Azure Data Explorer hoặc SQL Hyperscale) nạp bằng identity read-only. |
+| Truy vấn trực tiếp kho + cache, không sao chép dữ liệu | Không thêm bản sao dữ liệu nhạy cảm; đơn giản | Phụ thuộc hiệu năng/concurrency của kho | Bảng tổng hợp (A4) + bulkhead; nếu load test fail → serving store riêng (Azure Data Explorer, hoặc 🟢 ClickHouse OSS chạy trên Azure) nạp bằng identity read-only. |
 | Quyền từ cache TTL 60s | Nhanh, đạt ≤ 5 phút | Cửa sổ tối đa ~3–4 phút sau thu hồi | Đủ yêu cầu; có thể giảm TTL nếu KH muốn chặt hơn. |
 | Một region zone-redundant | Chi phí & độ phức tạp vừa phải | Mất region → vượt RTO 2h | Ghi rõ phạm vi; thêm failover group nếu KH yêu cầu. |
+| Hàng đợi là bảng trong PostgreSQL thay vì Service Bus (v2) | Tiết kiệm ~680 USD/tháng; enqueue cùng transaction với dữ liệu; bớt một dịch vụ | Không có pub/sub fan-out; throughput giới hạn bởi DB; phải tự viết retry/dead-letter (hoặc dùng thư viện) | Tải ~1 job/giây, dư rất xa giới hạn; nếu cần fan-out hoặc > vài trăm job/giây → quay lại Service Bus (code worker giữ interface `enqueue/dequeue`). |
+| Giữ Azure cho WAF, LLM, Redis, Key Vault, Monitor dù có OSS (v2) | Không tự vận hành thành phần stateful hoặc trọng yếu bảo mật | Trả phí cao hơn bản OSS tự chạy | Điều kiện chuyển sang OSS đã ghi trong §2.6 (vd. hóa đơn token > 2 GPU VM, telemetry > 10 GB/ngày). |
 | Không dùng Power BI Embedded | Không gửi kết quả cho Copilot, quyền và cache do ta kiểm soát | Tự làm phần dashboard UI | Dùng thư viện chart (ECharts/Vega-Lite); chart spec do ứng dụng sinh. |
 
 **Hướng cải tiến:** mở rộng DSL (so sánh kỳ, phân rã đóng góp), verified queries do người dùng đề xuất + duyệt, export dashboard PDF/subscription email (đi qua cùng kiểm tra quyền), hỗ trợ thêm ngôn ngữ, semantic search trên catalog khi số metric lớn.
@@ -415,6 +470,7 @@ Health checks: liveness/readiness cho mỗi Container App; readiness phụ thu�
 | F4 lưu dashboard vừa tạo, mở lại và chia sẻ | §2.4–2.5, §3.4 |
 | F5 quyền theo vai trò/vùng, quyền hiện tại người xem | §3.4 |
 | F6 Entra ID | §2.3, §3.4 |
+| Nền tảng: triển khai trên Azure, chọn và giải thích dịch vụ | §2.3, §2.6 (Azure là nền; OSS chạy trên Azure khi rẻ hơn mà giữ NFR) |
 | N1 dữ liệu tới LLM | §3.1 |
 | N2 bảo mật hệ thống | §4 |
 | N3/N4 20 tạo dashboard + 20 câu văn bản đồng thời, p95 theo từng luồng | §1.4 ước lượng, §3.2 ngân sách, §3.5 mở lại dashboard, §5.5 load test |
@@ -436,7 +492,7 @@ Health checks: liveness/readiness cho mỗi Container App; readiness phụ thu�
 | Mọi thành phần có dự phòng | ✅ | §5.3 (zone-redundant; region là trade-off có ghi rõ) |
 | Chiến lược scale cơ sở dữ liệu | ✅ | App DB: scale dọc (nhỏ); kho: bảng tổng hợp + bulkhead + phương án serving store (§6) |
 | Cache cho đường đọc nhiều | ✅ | §3.5 |
-| Đường bất đồng bộ dùng hàng đợi | ✅ | Prewarm, audit, sự kiện quyền qua Service Bus |
+| Đường bất đồng bộ dùng hàng đợi | ✅ | Prewarm, audit, sự kiện quyền qua bảng `job` trong PostgreSQL (v2; v1 dùng Service Bus) |
 | Kế hoạch giám sát & cảnh báo | ✅ | §5.2 |
 | Chiến lược triển khai | ✅ | §5.5 |
 

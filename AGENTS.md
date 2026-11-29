@@ -7,7 +7,7 @@ This file provides guidance to AI coding agents (Claude Code, Codex, etc.) worki
 A **system-design practice repo**, not a software project. There is no code, build, lint, or test tooling. The deliverables are Markdown documents (and diagrams) that design the problem in `requirement.md`: a chatbot that lets employees ask English questions about sales data (~100M transactions, warehouse refreshed hourly), get a dashboard directly when the answer calls for a chart, and get text for data questions. Users can save dashboards and share them within the organization. The system is deployed on Microsoft Azure.
 
 - `requirement.md` — the problem statement (Vietnamese). Source of truth for functional requirements (F1–F6) and the measurable NFRs (N1–N10) the design must satisfy.
-- `docs/system-design.md` — the current worked design (Vietnamese): decisions D1–D7, estimation, Mermaid architecture diagram, Azure service choices with alternatives considered, deep dives, trade-offs, a requirement→design traceability matrix (§7), and a self-score against the system-design skill's Quick Diagnostic (§8).
+- `docs/system-design.md` — the current worked design (Vietnamese): decisions D1–D8, estimation, Mermaid architecture diagrams (current `architecture-overview-v2`, plus v1 kept for comparison), service choices with alternatives considered (§2.3) and an Azure-vs-OSS cost review (§2.6 — Azure is the backbone; OSS running on Azure is the main choice where it is cheaper without adding self-operated stateful/security-critical components), deep dives, trade-offs, a requirement→design traceability matrix (§7), and a self-score against the system-design skill's Quick Diagnostic (§8).
 - `.agents/skills/system-design/` (symlinked from `.claude/skills/system-design`) — the installed `system-design` skill (wondelai/skills), pinned in `skills-lock.json`. Its `references/` hold the four-step process, building blocks, estimation numbers, DB scaling, reliability. Don't edit it; reinstall via `npx skills`.
 
 ## Who you're working with (affects how to respond)
@@ -31,6 +31,6 @@ Keep these in mind when editing or extending any design doc — they are the non
 
 ## Editing conventions
 
-- When changing a design decision, update every place it appears: the §0 decision table, the Mermaid diagrams (kept as separate files in `docs/diagrams/` and linked from §2.2, §3.2, §3.5 — edit them there, not inline), the Azure service table (§2.3), and the traceability matrix (§7) / self-score (§8) — they must stay consistent with each other and with `requirement.md`.
+- When changing a design decision, update every place it appears: the §0 decision table, the Mermaid diagrams (kept as separate files in `docs/diagrams/` and linked from §2.2, §3.2, §3.5 — edit them there, not inline; each has a `.md` Mermaid source and a hand-drawn `.html`, keep both in sync; architecture changes go into `architecture-overview-v2.*`, v1 is a frozen snapshot), the service table (§2.3), the Azure-vs-OSS review (§2.6), and the traceability matrix (§7) / self-score (§8) — they must stay consistent with each other and with `requirement.md`.
 - Assumptions (§1.3) and latency numbers (§1.4/§3.2) are estimates to be validated; label them as such rather than presenting them as facts.
 - Git: branch is `master` with no commits yet; main branch is `main`.

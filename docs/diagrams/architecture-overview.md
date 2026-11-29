@@ -1,6 +1,8 @@
-# Sơ đồ kiến trúc tổng thể
+# Sơ đồ kiến trúc tổng thể — v1 (toàn dịch vụ Azure)
 
-> Thuộc [§2.2 Sơ đồ](../system-design.md#22-sơ-đồ) trong [`system-design.md`](../system-design.md). Giải thích dịch vụ: [§2.3](../system-design.md#23-dịch-vụ-azure-được-chọn-và-lý-do).
+> ⚠️ **Đã được thay bằng [v2](architecture-overview-v2.md)** (PostgreSQL thay Azure SQL, hàng đợi trong PostgreSQL thay Service Bus, nhãn trong semantic YAML thay Purview — xem [§2.6](../system-design.md#26-azure-hay-mã-nguồn-mở-rà-soát-chi-phí-v2)). Giữ bản này để so sánh.
+
+> Thuộc [§2.2 Sơ đồ](../system-design.md#22-sơ-đồ) trong [`system-design.md`](../system-design.md). Giải thích dịch vụ: [§2.3](../system-design.md#23-dịch-vụ-được-chọn-và-lý-do).
 >
 > Dòng in nghiêng dưới mỗi thành phần Azure là khái niệm chung của ngành phần mềm, không gắn với tên riêng của nhà cung cấp.
 >
